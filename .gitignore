@@ -1,0 +1,13 @@
+# Local design documents — intentionally kept out of the repository
+/docs/
+
+# Dependencies and build output
+node_modules/
+dist/
+build/
+out/
+
+# Local tooling / OS files
+*.log
+.DS_Store
+Thumbs.db
