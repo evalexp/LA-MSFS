@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>LA-MSFS preview</title>
+    <link rel="stylesheet" href="preview.css" />
+    <link rel="stylesheet" href="panel.css" />
+  </head>
+  <body>
+    <div class="preview-backdrop" aria-hidden="true"></div>
+    <div class="preview-stage">
+      <div class="preview-controls">
+        <button type="button" class="preview-btn primary" id="btn-landing">Simulate landing</button>
+        <button type="button" class="preview-btn" id="btn-reset">Reset demo</button>
+        <span class="preview-note">Browser preview · fake MSFS chrome · not shipped in the package</span>
+      </div>
+      <div class="msfs-frame" role="dialog" aria-label="LA-MSFS">
+        <div class="msfs-frame-title">
+          <span class="msfs-frame-name">LA-MSFS</span>
+          <span class="msfs-frame-buttons" aria-hidden="true">
+            <span>&#8963;</span><span>&#9635;</span><span>&#10005;</span>
+          </span>
+        </div>
+        <div class="msfs-frame-body">
+          <div id="app"></div>
+        </div>
+      </div>
+    </div>
+
+    <script>
+      window.__LA_PREVIEW__ = true;
+      (function () {
+        var q = new URLSearchParams(location.search);
+        var prefs = {};
+        if (q.get('lang')) prefs.language = q.get('lang');
+        if (q.get('units')) prefs.units = q.get('units');
+        if (q.get('popup')) prefs.autoPopup = q.get('popup') !== 'off';
+        if (Object.keys(prefs).length) {
+          try { localStorage.setItem('la.prefs.v1', JSON.stringify(prefs)); } catch (e) {}
+        }
+      })();
+    </script>
+    <script src="panel.js"></script>
+    <script>
+      document.getElementById('btn-landing').addEventListener('click', function () {
+        if (window.__laDemo) window.__laDemo.simulateLanding();
+      });
+      document.getElementById('btn-reset').addEventListener('click', function () {
+        try { localStorage.removeItem('la.prefs.v1'); } catch (e) {}
+        location.reload();
+      });
+      if (new URLSearchParams(location.search).get('sim') === '1') {
+        setTimeout(function () {
+          if (window.__laDemo) window.__laDemo.simulateLanding();
+        }, 400);
+      }
+    </script>
+  </body>
+</html>

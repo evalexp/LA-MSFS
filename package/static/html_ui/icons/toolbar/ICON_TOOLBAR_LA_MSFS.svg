@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<svg version="1.1" xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <!-- LA-MSFS original toolbar icon: landing aircraft over a runway centreline. -->
+  <g fill="currentColor">
+    <path d="M10 52h44v4H10z" />
+    <path d="M12 59h40v2H12z" opacity="0.55" />
+    <path d="M31 7h2v13h-2z" opacity="0.45" />
+    <path d="M31 34h2v22h-2z" opacity="0.45" />
+    <path d="M45.6 19.6c.9 0 1.7.8 1.7 1.8v7.2l7 3.4v2.4l-7-1.8v5.2l2.4 1.8v2l-4.9-1.2-4.9 1.2v-2l2.4-1.8v-5.2l-7 1.8V33l7-3.4V21.4c0-1 .8-1.8 1.7-1.8z" />
+    <path d="M14 16h13v3H14zM14 23h8v3h-8z" opacity="0.7" />
+  </g>
+</svg>

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="Windows-1252"?>
+<SimBase.Document Type="InGamePanels" version="1,0">
+    <Filename>la-msfs-panel.spb</Filename>
+    <InGamePanels.InGamePanelDefinition id="LA_MSFS_LANDING_PANEL" Name="Landing Analysis" url="html_ui/InGamePanels/LA-MSFS/Panel.html" resizeDirections="Both" minWidth="22" minHeight="16" defaultWidth="30" defaultHeight="40" defaultTop="10" defaultLeft="2" icon="ICON_TOOLBAR_LA_MSFS" buttonVisible="true" />
+</SimBase.Document>

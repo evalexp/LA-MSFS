@@ -1,0 +1,160 @@
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+}
+
+body.preview-body,
+body {
+  overflow: hidden;
+  background: #0b1016;
+  font-family: 'Segoe UI Variable Text', 'Segoe UI', 'Microsoft YaHei UI', sans-serif;
+}
+
+.preview-backdrop {
+  position: fixed;
+  inset: 0;
+  background:
+    radial-gradient(circle at 68% 28%, rgba(77, 110, 148, 0.38), transparent 42%),
+    radial-gradient(circle at 22% 84%, rgba(22, 38, 54, 0.9), transparent 55%),
+    linear-gradient(160deg, #101821 0%, #0a0f15 48%, #131a21 100%);
+}
+
+.preview-backdrop::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 36%;
+  background: linear-gradient(180deg, transparent, rgba(4, 7, 10, 0.82));
+}
+
+.preview-stage {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 18px;
+  padding: 24px;
+}
+
+.preview-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  max-width: 760px;
+}
+
+.preview-btn {
+  height: 30px;
+  padding: 0 11px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 5px;
+  background: rgba(24, 31, 39, 0.8);
+  color: #dbe4ee;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.preview-btn:hover {
+  background: rgba(40, 50, 62, 0.9);
+}
+
+.preview-btn.primary {
+  border-color: transparent;
+  background: #2aa9ff;
+  color: #06131d;
+  font-weight: 600;
+}
+
+.preview-note {
+  margin-left: 6px;
+  color: #72808e;
+  font-size: 11px;
+}
+
+/* Fake MSFS 2024 panel chrome, only for the browser preview. */
+.msfs-frame {
+  width: 420px;
+  height: 620px;
+  max-height: calc(100vh - 110px);
+  display: flex;
+  flex-direction: column;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 7px;
+  background: #171b21;
+  box-shadow: 0 22px 60px rgba(0, 0, 0, 0.55);
+  overflow: hidden;
+}
+
+.msfs-frame-title {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 34px;
+  padding: 0 10px 0 13px;
+  background: #232931;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.09);
+  color: #e6edf4;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+.msfs-frame-buttons {
+  display: inline-flex;
+  gap: 3px;
+  color: #a8b3bf;
+  font-size: 10px;
+}
+
+.msfs-frame-buttons span {
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.msfs-frame-body {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.msfs-frame-body #app {
+  width: 100%;
+  height: 100%;
+}
+
+@media (max-width: 520px) {
+  .preview-stage {
+    padding: 12px;
+    gap: 10px;
+  }
+
+  .preview-note {
+    display: none;
+  }
+
+  .msfs-frame {
+    width: 100%;
+    max-width: 420px;
+    max-height: calc(100vh - 70px);
+  }
+}
