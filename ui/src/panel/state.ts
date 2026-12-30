@@ -11,6 +11,7 @@ import type {
   HistoryPage,
   HistoryStats,
   LandingRecord,
+  LandingSnapshot,
   RatingThresholds,
   LandingSummary,
   StatusPayload,
@@ -72,6 +73,7 @@ export type PanelAction =
   | { type: 'retry_ping' }
   | { type: 'tab'; tab: Tab }
   | { type: 'status'; status: StatusPayload }
+  | { type: 'landing_current'; snapshot: LandingSnapshot }
   | { type: 'landing_live'; record: LandingRecord }
   | { type: 'landing_final'; record: LandingRecord }
   | { type: 'landing_discard'; payload?: DiscardPayload }
@@ -131,9 +133,19 @@ export function initialPanelState(prefs: Prefs): PanelState {
 function mergePage(state: PanelState, page: HistoryPage, append: boolean): PanelState {
   if (!append || page.offset <= 0) {
     const items = page.items.slice(0, 20);
+    // A resume refresh should not hide pages already loaded by the user if
+    // the history head and count are unchanged.
+    const sameHead = page.total === state.historyTotal && items.length > 0 &&
+      state.history.length > items.length && items.every((row, i) => row.id === state.history[i].id);
+    const history = sameHead ? items.concat(state.history.slice(items.length)) : items;
+    const keepExpanded = state.historyExpandedId && history.some(row => row.id === state.historyExpandedId);
     return {
       ...state,
-      history: items,
+      history,
+      historyExpandedId: keepExpanded ? state.historyExpandedId : null,
+      historyExpandedRecord: keepExpanded ? state.historyExpandedRecord : null,
+      historyExpandedLoading: !!keepExpanded && state.historyExpandedLoading,
+      pendingHistoryDetailId: keepExpanded ? state.pendingHistoryDetailId : null,
       historyTotal: page.total,
       historyStats: page.stats ?? EMPTY_STATS,
       historyLoading: false,
@@ -223,8 +235,25 @@ export function panelReducer(state: PanelState, action: PanelAction): PanelState
       return { ...state, status, approachSample };
     }
 
+    case 'landing_current': {
+      const { status, record } = action.snapshot;
+      // Restoring a panel is not a new landing. Do not touch history, the
+      // selected tab, an expanded row, or in-flight history requests.
+      if (record?.stage === 'provisional') {
+        if (state.lastFinal?.id === record.id) return state;
+        return panelReducer({ ...state, status, lastFinal: null }, { type: 'landing_live', record });
+      }
+      return {
+        ...state, status,
+        approachSample: status.state === 'approach' ? status : null,
+        lastFinal: record, liveRecord: null, activeLandingId: null, liveRevision: 0,
+        viewRecord: record, viewStage: record ? 'final' : null,
+      };
+    }
+
     case 'landing_live': {
       const record = action.record;
+      if (record.id === state.lastFinal?.id) return state;
       if (record.id === state.activeLandingId && typeof record.revision === 'number') {
         if (record.revision < state.liveRevision) return state;
       }
@@ -399,11 +428,9 @@ export function panelReducer(state: PanelState, action: PanelAction): PanelState
         historyError: false,
         historyLoaded: true,
         lastFinal: null,
-        liveRecord: null,
-        viewRecord: null,
-        viewStage: null,
-        activeLandingId: null,
-        liveRevision: 0,
+        // Clearing saved history cannot cancel an ongoing touchdown.
+        viewRecord: state.liveRecord,
+        viewStage: state.liveRecord ? 'provisional' : null,
         historyExpandedId: null,
         historyExpandedRecord: null,
         historyExpandedLoading: false,

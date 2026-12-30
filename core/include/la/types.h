@@ -9,7 +9,7 @@
 namespace la {
 
 constexpr int kSchemaVersion = 1;
-constexpr char kAppVersion[] = "0.1.0";
+constexpr char kAppVersion[] = "0.1.1";
 
 // Configurable boundaries between the four rating labels. Defaults are used
 // until the user changes them in Settings; the Hard label starts above the

@@ -383,7 +383,7 @@ export function SettingsView({
 
       <section class="settings-section about-section">
         <h3 class="section-title">{t(locale, 'settings.aboutSection')}</h3>
-        <div class="about-line">{t(locale, 'settings.aboutVersion', { version: '0.1.0' })}</div>
+        <div class="about-line">{t(locale, 'settings.aboutVersion', { version: '0.1.1' })}</div>
         <div class="about-line">{t(locale, 'settings.aboutLicense')}</div>
         <p class="settings-hint">{t(locale, 'settings.aboutNote')}</p>
       </section>

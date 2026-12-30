@@ -2,7 +2,7 @@
 // same CommBus commands as the WASM module. Never used in the simulator.
 
 import type { Bridge, EventHandler } from './bridge';
-import { DEFAULT_MONITORING, isMonitoringConfig, PAGE_SIZE, UI_COMMANDS, WASM_EVENTS, type HistoryPage, type LandingRecord, type LandingSummary, type Rating, type RatingThresholds } from './protocol';
+import { DEFAULT_MONITORING, isMonitoringConfig, PAGE_SIZE, UI_COMMANDS, WASM_EVENTS, type HistoryPage, type LandingRecord, type LandingSnapshot, type LandingSummary, type Rating, type RatingThresholds } from './protocol';
 import { DEFAULT_RATING_THRESHOLDS, overallRatingValue, sanitizeRatingThresholds } from './rating';
 
 interface Spec {
@@ -67,7 +67,7 @@ function makeRecord(spec: Spec): LandingRecord {
   return {
     schema: 1,
     id: spec.id,
-    appVersion: '0.1.0',
+    appVersion: '0.1.1',
     savedAtUtc: spec.savedAtUtc,
     touchdownUtc: spec.touchdownUtc,
     aircraft: { title: spec.aircraft.title, atcModel: spec.aircraft.atcModel, category: 'Airplane' },
@@ -292,6 +292,8 @@ export function createDemoBridge(): Bridge {
   let ratingThresholds: RatingThresholds = { ...DEFAULT_RATING_THRESHOLDS };
   let disposed = false;
   let liveCounter = 0;
+  const empty: LandingSnapshot = { status: { state: 'idle' }, record: null };
+  let current = empty;
 
   const emit = (event: string, payload: unknown): void => {
     if (disposed) return;
@@ -327,19 +329,22 @@ export function createDemoBridge(): Bridge {
     const approach = (step: number) => {
       if (liveCounter !== token) return;
       const progress = step / steps;
-      emit(WASM_EVENTS.status, {
-        state: 'approach', aglFt: monitoring.approachAglFt * (1 - progress),
+      const status = {
+        state: 'approach' as const, aglFt: monitoring.approachAglFt * (1 - progress),
         vsFpm: 720 - 594 * progress * progress, iasKt: 152 - 4 * progress, gsKt: 146 + 5 * progress,
         gForce: 1.02 + 0.04 * Math.sin(step), bankDeg: -2.6 + 2.8 * progress, pitchDeg: 2.8 + 1.4 * progress,
         headingTrueDeg: 347 - 5.4 * progress, trackTrueDeg: 342, sideslipDeg: -0.6 + 0.4 * Math.sin(step / 3),
         windFromTrueDeg: (405 - 49 * progress) % 360, windSpeedKt: 14 - 2 * progress,
-      });
+      };
+      current = { status, record: null };
+      emit(WASM_EVENTS.status, status);
       if (step < steps) later(() => approach(step + 1), 250);
     };
     approach(0);
     later(() => {
       if (liveCounter !== token) return;
-      emit(WASM_EVENTS.status, { state: 'touchdown' });
+      current = { status: { state: 'touchdown' }, record: live };
+      emit(WASM_EVENTS.status, current.status);
       emit(WASM_EVENTS.landingLive, live);
     }, 6250);
     later(() => {
@@ -351,7 +356,8 @@ export function createDemoBridge(): Bridge {
       final.bounceCount = 0;
       final.rating = overallRatingValue(final.touchdown.rateFpm, final.touchdown.peakG, ratingThresholds);
       records = [...records, final];
-      emit(WASM_EVENTS.status, { state: 'idle' });
+      current = { status: { state: 'idle' }, record: final };
+      emit(WASM_EVENTS.status, current.status);
       emit(WASM_EVENTS.landingFinal, final);
       emit(WASM_EVENTS.historyPage, pageFor(records, 0, PAGE_SIZE));
     }, 8000);
@@ -370,7 +376,9 @@ export function createDemoBridge(): Bridge {
     send(command, payload) {
       const args = (payload ?? {}) as Record<string, unknown>;
       if (command === UI_COMMANDS.ping) {
-        later(() => emit(WASM_EVENTS.pong, { appVersion: '0.1.0', protocol: 1, demo: true }));
+        later(() => emit(WASM_EVENTS.pong, { appVersion: '0.1.1', protocol: 1, demo: true }));
+      } else if (command === UI_COMMANDS.landingCurrentGet) {
+        later(() => emit(WASM_EVENTS.landingCurrent, current));
       } else if (command === UI_COMMANDS.historyGet) {
         const offset = typeof args.offset === 'number' ? args.offset : 0;
         const limit = typeof args.limit === 'number' ? args.limit : PAGE_SIZE;
@@ -389,10 +397,12 @@ export function createDemoBridge(): Bridge {
           return;
         }
         records.splice(index, 1);
+        if (current.record?.id === args.id) current = empty;
         const stats = pageFor(records, 0, 1).stats;
         later(() => emit(WASM_EVENTS.historyDeleted, { id: args.id, stats }));
       } else if (command === UI_COMMANDS.historyClear) {
         records = [];
+        if (current.record?.stage === 'final') current = empty;
         later(() => {
           emit(WASM_EVENTS.historyCleared, { ok: true });
           emit(WASM_EVENTS.historyPage, pageFor(records, 0, PAGE_SIZE));
@@ -410,6 +420,7 @@ export function createDemoBridge(): Bridge {
         }
         if (monitoring.monitoringEnabled && !settings.monitoringEnabled) {
           ++liveCounter;
+          if (current.status.state !== 'idle') current = empty;
           emit(WASM_EVENTS.landingDiscard, { reason: 'disabled' });
         }
         monitoring = settings;

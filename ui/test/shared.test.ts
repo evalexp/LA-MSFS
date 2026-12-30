@@ -12,6 +12,7 @@ import {
   isHistoryPage,
   isLandingRecord,
   isMonitoringConfig,
+  parseLandingSnapshot,
   parsePayload,
   type LandingRecord,
   type LandingSummary,
@@ -639,6 +640,66 @@ test('approach holds until the contact update and clears on go-around without sw
   assert.equal(state.approachSample, null);
   assert.equal(state.viewStage, 'provisional');
   assert.equal(state.tab, 'settings');
+});
+
+test('a late panel restores the current landing without touching history or changing tabs', () => {
+  const record = sampleRecord();
+  const live = { ...record, stage: 'provisional' as const, revision: 4 };
+  const recording = parseLandingSnapshot({ status: { state: 'touchdown' }, record: live });
+  const saved = parseLandingSnapshot({ status: { state: 'idle' }, record });
+  const empty = parseLandingSnapshot({ status: { state: 'idle' }, record: null });
+  assert.ok(recording && saved && empty);
+  assert.equal(parseLandingSnapshot({ status: { state: 'idle' } }), null);
+  assert.equal(parseLandingSnapshot({ status: { state: 'idle' }, record: live }), null);
+  assert.equal(parseLandingSnapshot({ status: { state: 'touchdown' }, record: null }), null);
+  let state = initialPanelState(DEFAULT_PREFS);
+  state = panelReducer(state, { type: 'landing_current', snapshot: saved });
+  assert.equal(state.viewRecord, record);
+  assert.equal(state.viewStage, 'final');
+  assert.equal(state.history.length, 0);
+  state = panelReducer(state, { type: 'landing_current', snapshot: empty });
+  assert.equal(state.viewRecord, null);
+  state = panelReducer(state, { type: 'landing_current', snapshot: recording });
+  assert.equal(state.viewStage, 'provisional');
+  assert.equal(state.status.state, 'touchdown');
+  assert.equal(state.liveRevision, 4);
+  state = panelReducer(state, { type: 'landing_live', record: { ...live, revision: 3 } });
+  assert.equal(state.viewRecord, live);
+  state = panelReducer(state, { type: 'cleared' });
+  assert.equal(state.viewRecord, live);
+  state = panelReducer(state, { type: 'tab', tab: 'history' });
+  state = panelReducer(state, { type: 'history_expand_request', id: 'other' });
+  state = panelReducer(state, { type: 'landing_current', snapshot: saved });
+  state = panelReducer(state, { type: 'landing_current', snapshot: recording });
+  assert.equal(state.viewStage, 'final');
+  assert.equal(state.viewRecord, record);
+  assert.equal(state.status.state, 'idle');
+  assert.equal(state.tab, 'history');
+  assert.equal(state.pendingHistoryDetailId, 'other');
+  assert.equal(state.history.length, 0);
+  const approach = parseLandingSnapshot({ status: { state: 'approach', aglFt: 500 }, record: null });
+  assert.ok(approach);
+  state = panelReducer(state, { type: 'landing_current', snapshot: approach });
+  assert.equal(state.approachSample?.aglFt, 500);
+  assert.equal(state.lastFinal, null);
+  assert.equal(state.viewRecord, null);
+});
+
+test('resume keeps paginated history and expanded detail when the first page is unchanged', () => {
+  const first = sampleSummary();
+  const second = { ...sampleSummary(), id: 'second' };
+  const stats = { count: 2, avgRateFpm: 184, avgPeakG: 1.21 };
+  const page = { offset: 0, total: 2, stats, items: [first] };
+  let state = panelReducer(initialPanelState(DEFAULT_PREFS), { type: 'history_page', page, append: false });
+  state = panelReducer(state, { type: 'history_page', page: { ...page, offset: 1, items: [second] }, append: true });
+  state = panelReducer(state, { type: 'history_expand_request', id: second.id });
+  state = panelReducer(state, { type: 'landing_detail', record: { ...sampleRecord(), id: second.id } });
+  state = panelReducer(state, { type: 'history_page', page, append: false });
+  assert.equal(state.history.length, 2);
+  assert.equal(state.historyExpandedRecord?.id, second.id);
+  state = panelReducer(state, { type: 'history_page', page: { ...page, total: 1 }, append: false });
+  assert.equal(state.history.length, 1);
+  assert.equal(state.historyExpandedRecord, null);
 });
 
 test('status pill', () => {

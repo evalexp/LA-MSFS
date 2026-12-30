@@ -19,6 +19,7 @@ import {
   type HistoryPage,
   type RatingThresholds,
   type StatusPayload,
+  parseLandingSnapshot,
   parseStatus,
 } from '../shared/protocol';
 import {
@@ -134,6 +135,11 @@ export function App() {
     const bridge = isDemoMode() ? createDemoBridge() : createCommBusBridge();
     bridgeRef.current = bridge;
 
+    const syncFlight = () => {
+      bridge.send(UI_COMMANDS.landingCurrentGet, {});
+      requestHistory(0, false);
+    };
+
     bridge.on(WASM_EVENTS.pong, () => {
       pongRef.current = true;
       if (pingTimerRef.current !== null) {
@@ -141,8 +147,8 @@ export function App() {
         pingTimerRef.current = null;
       }
       dispatch({ type: 'pong' });
-      requestHistory(0, false);
       bridge.send(UI_COMMANDS.configGet, {});
+      syncFlight();
     });
 
     bridge.on(WASM_EVENTS.config, (payload) => {
@@ -166,6 +172,13 @@ export function App() {
       const updating = latestApproachRef.current !== null && status.state === 'approach';
       latestApproachRef.current = status.state === 'approach' ? status : null;
       if (!updating || tabRef.current === 'landing') dispatch({ type: 'status', status });
+    });
+
+    bridge.on(WASM_EVENTS.landingCurrent, (payload) => {
+      const snapshot = parseLandingSnapshot(payload);
+      if (!snapshot) return;
+      latestApproachRef.current = snapshot.status.state === 'approach' ? snapshot.status : null;
+      dispatch({ type: 'landing_current', snapshot });
     });
 
     bridge.on(WASM_EVENTS.landingLive, (payload) => {
@@ -230,9 +243,37 @@ export function App() {
       dispatch({ type: 'error', payload: err });
     });
 
+    // A toolbar panel may be suspended without being unmounted. CommBus does
+    // not buffer missed events. Coalesce visibility/activation/restore signals.
+    const panel = document.getElementById('la-panel');
+    let refreshTimer: number | null = null;
+    const onResume = () => {
+      if (refreshTimer !== null) return;
+      refreshTimer = window.setTimeout(() => {
+        refreshTimer = null;
+        if (pongRef.current) syncFlight();
+        else if (pingTimerRef.current === null) startPing();
+      }, 0);
+    };
+    const onVisibility = () => { if (!document.hidden) onResume(); };
+    panel?.addEventListener('panelActive', onResume);
+    document.addEventListener('visibilitychange', onVisibility);
+    // MSFS can also restore visibility or unminimize without panelActive.
+    const isHidden = () => panel?.classList.contains('minimized') || panel?.classList.contains('panelInvisible');
+    let hidden = isHidden();
+    const observer = panel && typeof MutationObserver !== 'undefined' ? new MutationObserver(() => {
+      const next = isHidden();
+      if (hidden && !next) onResume();
+      hidden = next;
+    }) : null;
+    if (panel && observer) observer.observe(panel, { attributes: true, attributeFilter: ['class'] });
     startPing();
 
     return () => {
+      panel?.removeEventListener('panelActive', onResume);
+      document.removeEventListener('visibilitychange', onVisibility);
+      observer?.disconnect();
+      if (refreshTimer !== null) window.clearTimeout(refreshTimer);
       clearPingTimer();
       bridge.dispose();
       bridgeRef.current = null;

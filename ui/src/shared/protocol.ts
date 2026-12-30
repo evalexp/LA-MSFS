@@ -196,8 +196,31 @@ export interface ErrorPayload {
   id?: string;
 }
 
+export interface LandingSnapshot {
+  status: StatusPayload;
+  record: LandingRecord | null;
+}
+
+// An explicit empty snapshot clears a previous flight. Malformed or partial
+// messages must not clear a good landing or render a mismatched phase.
+export function parseLandingSnapshot(payload: unknown): LandingSnapshot | null {
+  if (!isObject(payload)) return null;
+  const status = parseStatus(payload.status);
+  const record = payload.record;
+  if (!status) return null;
+  if (record === null) {
+    return status.state === 'idle' || status.state === 'approach' ? { status, record } : null;
+  }
+  if (!isLandingRecord(record)) return null;
+  if (record.stage === 'provisional') {
+    return status.state === 'touchdown' ? { status, record } : null;
+  }
+  return status.state === 'idle' && (!record.stage || record.stage === 'final') ? { status, record } : null;
+}
+
 export const WASM_EVENTS = {
   status: 'la.status',
+  landingCurrent: 'la.landing.current',
   landingLive: 'la.landing.live',
   landingFinal: 'la.landing.final',
   landingDiscard: 'la.landing.discard',
@@ -214,6 +237,7 @@ export const WASM_EVENTS = {
 export const UI_COMMANDS = {
   historyGet: 'la.history.get',
   landingGet: 'la.landing.get',
+  landingCurrentGet: 'la.landing.current.get',
   historyClear: 'la.history.clear',
   historyDelete: 'la.history.delete',
   exportCsv: 'la.export.csv',

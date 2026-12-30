@@ -240,6 +240,15 @@ void sendCommand(const char* name, const std::string& json) {
   it->second(json.c_str(), static_cast<unsigned int>(json.size() + 1), nullptr);
 }
 
+std::string currentSnapshot() {
+  const int before = countEvents("la.landing.current");
+  sendCommand("la.landing.current.get", "{}");
+  CHECK(countEvents("la.landing.current") == before + 1);
+  return lastEvent("la.landing.current")->data;
+}
+
+constexpr char kEmptySnapshot[] = R"({"status":{"state":"idle"},"record":null})";
+
 std::string readFile(const char* path) {
   std::ifstream in(path, std::ios::binary);
   if (!in) return {};
@@ -418,6 +427,8 @@ int main() {
   CHECK(g_sim.callbacks.count("la.config.set") == 1);
   CHECK(g_sim.callbacks.count("la.history.get") == 1);
   CHECK(g_sim.callbacks.count("la.landing.get") == 1);
+  CHECK(g_sim.callbacks.count("la.landing.current.get") == 1);
+  CHECK(currentSnapshot() == kEmptySnapshot);
   CHECK(g_sim.callbacks.count("la.history.clear") == 1);
   CHECK(g_sim.callbacks.count("la.history.delete") == 1);
   CHECK(g_sim.callbacks.count("la.export.csv") == 1);
@@ -453,6 +464,9 @@ int main() {
   feedFacilityEnd();
   CHECK(lastEvent("la.landing.live")->data.find("\"designator\":\"34L\"") != std::string::npos);
   const int beforePeak = countEvents("la.landing.live");
+  const auto latestLive = lastEvent("la.landing.live")->data;
+  CHECK(currentSnapshot() == "{\"status\":{\"state\":\"touchdown\"},\"record\":" + latestLive + "}");
+  CHECK(countEvents("la.landing.live") == beforePeak);
 
   // Closing the G window revises the provisional record.
   feedFrame(baseFrame(8.6, true, 0.0, 0.0));
@@ -477,9 +491,21 @@ int main() {
   CHECK(status = lastEvent("la.status"));
   CHECK(status && status->data.find("\"state\":\"idle\"") != std::string::npos);
 
+  // A late or reopened panel gets the exact final record without another
+  // final event, append, lookup or change to the stored data.
+  const auto savedHistory = readFile(historyPath);
+  const std::string savedSnapshot = "{\"status\":{\"state\":\"idle\"},\"record\":" + finalData + "}";
+  CHECK(currentSnapshot() == savedSnapshot);
+  CHECK(currentSnapshot() == savedSnapshot);
+  CHECK(countEvents("la.landing.final") == 1);
+  CHECK(readFile(historyPath) == savedHistory);
+
   // History and detail commands.
   sendCommand("la.ping", "{}");
   CHECK(lastEvent("la.pong") != nullptr);
+  const std::string versionField = std::string("\"appVersion\":\"") + la::kAppVersion + "\"";
+  CHECK(lastEvent("la.pong")->data.find(versionField) != std::string::npos);
+  CHECK(finalData.find(versionField) != std::string::npos);
   sendCommand("la.config.get", "{}");
   const Broadcast* cfgEv = lastEvent("la.config");
   CHECK(cfgEv != nullptr);
@@ -521,10 +547,12 @@ int main() {
   sendCommand("la.history.delete", "{\"id\":\"missing\"}");
   CHECK(lastEvent("la.error")->data.find("not_found") != std::string::npos);
   CHECK(countEvents("la.history.deleted") == 0);
+  CHECK(currentSnapshot() == savedSnapshot);
   CHECK(!readFile(historyPath).empty());
   sendCommand("la.history.delete", "{\"id\":\"" + id + "\"}");
   CHECK(lastEvent("la.history.deleted")->data.find(id) != std::string::npos);
   CHECK(lastEvent("la.history.deleted")->data.find("\"count\":0") != std::string::npos);
+  CHECK(currentSnapshot() == kEmptySnapshot);
   CHECK(readFile(historyPath).empty());
   sendCommand("la.history.clear", "{}");
   CHECK(lastEvent("la.history.cleared") != nullptr);
@@ -539,16 +567,25 @@ int main() {
   feedFrame(baseFrame(45.6, true, 0.0, 0.0));
   const int finalsBefore = countEvents("la.landing.final");
   CHECK(finalsBefore == 1);
+  CHECK(currentSnapshot().find("\"stage\":\"provisional\"") != std::string::npos);
   // Advance past the 10 s lookup timeout.
   feedFrame(baseFrame(55.7, true, 0.0, 0.0));
   CHECK(countEvents("la.landing.final") == 2);
   const Broadcast* final2 = lastEvent("la.landing.final");
   CHECK(final2 && final2->data.find("\"runway\":null") != std::string::npos);
+  CHECK(currentSnapshot().find("\"runway\":null") != std::string::npos);
 
   // Pause/resume events do not corrupt state.
   feedEvent(kEvPause, 1);
   feedFrame(baseFrame(56.0, true, 0.0, 0.0));
   feedEvent(kEvPause, 0);
+
+  // The next takeoff clears the card, not the saved history.
+  feedFrame(baseFrame(57.0, false, 5.0, -400.0));
+  feedFrame(baseFrame(60.5, false, 100.0, -400.0));
+  CHECK(lastEvent("la.landing.current")->data == kEmptySnapshot);
+  CHECK(currentSnapshot() == kEmptySnapshot);
+  CHECK(!readFile(historyPath).empty());
 
   // Per-frame probe: 10,000 grounded frames must not allocate in the module.
   feedEvent(kEvFlightLoaded, 0);
@@ -593,6 +630,7 @@ int main() {
                             "\"windFromTrueDeg\":350", "\"windSpeedKt\":10"}) {
     CHECK(snapshot.find(field) != std::string::npos);
   }
+  CHECK(currentSnapshot() == "{\"status\":" + snapshot + ",\"record\":null}");
   const int beforeTick = countEvents("la.status");
   approach.timeSec += 0.125;
   feedFrame(approach);
@@ -616,6 +654,7 @@ int main() {
   CHECK(lastEvent("la.status")->data.find("touchdown") != std::string::npos);
   sendCommand("la.config.set", "{\"monitoringEnabled\":false}");
   CHECK(lastEvent("la.landing.discard")->data.find("disabled") != std::string::npos);
+  CHECK(currentSnapshot() == kEmptySnapshot);
   CHECK(g_sim.framePeriod == SIMCONNECT_PERIOD_NEVER);
   const int statuses = countEvents("la.status");
   flyApproachToTouchdown(420, false);
@@ -645,6 +684,27 @@ int main() {
   CHECK(lastEvent("la.config")->data.find("\"diagnosticsEnabled\":false") != std::string::npos);
   CHECK(lastEvent("la.config")->data.find("\"approachAglFt\":800") != std::string::npos);
   CHECK(readFile(diagPath) == before);
+
+  // Fly with no listeners. Both provisional and final results must survive
+  // missed broadcasts, but neither history nor a module restart seeds a card.
+  CHECK(currentSnapshot() == kEmptySnapshot);
+  g_sim.recordBroadcasts = false;
+  flyApproachToTouchdown(500, false);
+  g_sim.recordBroadcasts = true;
+  CHECK(currentSnapshot().find("\"stage\":\"provisional\"") != std::string::npos);
+  g_sim.recordBroadcasts = false;
+  feedFrame(baseFrame(519, true, 0, 0));
+  g_sim.recordBroadcasts = true;
+  CHECK(currentSnapshot().find("\"record\":{") != std::string::npos);
+  CHECK(currentSnapshot().find("\"state\":\"idle\"") != std::string::npos);
+  feedEvent(kEvFlightLoaded, 0);
+  CHECK(currentSnapshot() == kEmptySnapshot);
+  CHECK(!readFile(historyPath).empty());
+  flyApproachToTouchdown(530, false);
+  feedFrame(baseFrame(549, true, 0, 0));
+  CHECK(currentSnapshot() != kEmptySnapshot);
+  sendCommand("la.history.clear", "{}");
+  CHECK(currentSnapshot() == kEmptySnapshot);
 
   // Older files have only rating thresholds. Keep them and default logs off.
   module_deinit();

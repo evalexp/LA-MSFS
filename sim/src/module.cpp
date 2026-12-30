@@ -235,6 +235,10 @@ struct Module {
   int liveRevision = 0;
   RecordMeta activeMeta;
 
+  // Retain only this flight's last published payload. Never seed it from disk.
+  std::string currentLandingJson;
+  char approachJson[512]{};
+
   // Runway match for the active landing or for a finalized landing waiting for
   // its facility lookup.
   bool currentMatchValid = false;
@@ -401,11 +405,12 @@ void sendStatusLiteral(const char* jsonLiteral) {
   sendToJs("la.status", jsonLiteral, static_cast<unsigned int>(std::strlen(jsonLiteral)) + 1);
 }
 
-void sendApproachStatus(const Frame& f, bool validTrack) {
-  // A single throttled snapshot from the existing frame subscription. Omit
-  // unavailable values instead of inventing a zero or emitting invalid JSON.
-  char buf[512] = "{\"state\":\"approach\"";
-  std::size_t used = std::strlen(buf);
+void sendApproachStatus(Module& m, const Frame& f, bool validTrack) {
+  // Write straight into the snapshot buffer, including when the panel is closed.
+  auto& buf = m.approachJson;
+  static constexpr char prefix[] = "{\"state\":\"approach\"";
+  std::memcpy(buf, prefix, sizeof(prefix));
+  std::size_t used = sizeof(prefix) - 1;
   const auto number = [&](const char* key, double value) {
     if (!std::isfinite(value)) return;
     const int n = std::snprintf(buf + used, sizeof(buf) - used, ",\"%s\":%.9g", key, value);
@@ -747,6 +752,13 @@ void checkLookupTimeout(Module& m, double simTime) {
 // Landing lifecycle
 // ---------------------------------------------------------------------------
 
+void clearCurrentLanding(Module& m) {
+  if (m.currentLandingJson.empty()) return;
+  m.currentLandingJson.clear();
+  static constexpr char empty[] = R"({"status":{"state":"idle"},"record":null})";
+  sendToJs("la.landing.current", empty, sizeof(empty));
+}
+
 void sendFinalAndSave(Module& m, const LandingResult& result, const RecordMeta& meta) {
   LandingRecord rec = buildRecord(result, meta, m.currentMatchValid ? m.currentMatch : RunwayMatch{});
   diagf("finalize id=%s contacts=%d bounces=%d rate=%.1f g=%.2f rating=%s airport=%s rwy=%s hasRunway=%d hasAirport=%d",
@@ -764,9 +776,9 @@ void sendFinalAndSave(Module& m, const LandingResult& result, const RecordMeta& 
   } else {
     diagf("history store unavailable; landing not saved");
   }
-  const std::string json = recordToJson(rec, false);
-  diagJson("final_json", json);
-  sendToJs("la.landing.final", json);
+  m.currentLandingJson = recordToJson(rec, false);
+  diagJson("final_json", m.currentLandingJson);
+  sendToJs("la.landing.final", m.currentLandingJson);
   sendStatusLiteral("{\"state\":\"idle\"}");
   if (!m.hasActive) {
     m.currentMatchValid = false;
@@ -797,7 +809,8 @@ void emitLive(Module& m) {
         rec.id.c_str(), m.liveRevision, m.detector.result().contactCount, rec.hasRunway ? 1 : 0,
         rec.airport.ident.c_str(), rec.runway.designator.c_str(), rec.touchdown.rateFpm,
         rec.touchdown.peakG);
-  sendToJs("la.landing.live", recordToJson(rec, false, "provisional", m.liveRevision));
+  m.currentLandingJson = recordToJson(rec, false, "provisional", m.liveRevision);
+  sendToJs("la.landing.live", m.currentLandingJson);
 }
 
 void beginActive(Module& m, double simTime) {
@@ -869,6 +882,7 @@ void handleDiscard(Module& m, const char* reason) {
   m.hasActive = false;
   m.activeLiveEmitted = false;
   m.liveRevision = 0;
+  m.currentLandingJson.clear();
   m.lookup.state = LookupState::Done; // ignore late facility callbacks
   m.currentMatchValid = false;
   m.currentMatch = RunwayMatch{};
@@ -885,10 +899,11 @@ void handleDiscard(Module& m, const char* reason) {
   }
 }
 
-void resetFlight(Module& m, const char* reason) {
+void resetFlight(Module& m, const char* reason, bool flightChanged = true) {
   diagf("resetFlight reason=%s savePending=%d hasActive=%d lookupState=%d", reason ? reason : "reset",
         m.savePending ? 1 : 0, m.hasActive ? 1 : 0, static_cast<int>(m.lookup.state));
   if (m.savePending) flushPending(m);
+  if (flightChanged || m.hasActive) clearCurrentLanding(m);
   const Events ev = m.detector.reset(reason);
   if (ev.discarded) {
     char buf[128];
@@ -975,6 +990,9 @@ void onFrame(Module& m, const double* v) {
   const Events ev = m.detector.step(f);
   const State newState = m.detector.state();
   if (newState != m.lastLoggedState) {
+    // A new airborne leg can start without a FlightLoaded event. Do not clear
+    // on wheel hops or an idle status immediately following a saved landing.
+    if (newState == State::Armed || newState == State::Approach) clearCurrentLanding(m);
     diagf("detector state %s -> %s t=%.3f aglFt=%.1f vsFpm=%.1f ias=%.1f onGround=%d",
           stateName(m.lastLoggedState), stateName(newState), f.timeSec, f.aglFt, f.vsFpm, f.iasKt,
           f.onGround ? 1 : 0);
@@ -1007,7 +1025,7 @@ void onFrame(Module& m, const double* v) {
     if (ev.approachStarted || periodic) {
       // A heading fallback is not a measured ground track.
       const double vx = v[V_VEL_X], vz = v[V_VEL_Z];
-      sendApproachStatus(f, std::isfinite(vx) && std::isfinite(vz) && vx * vx + vz * vz > 1.0);
+      sendApproachStatus(m, f, std::isfinite(vx) && std::isfinite(vz) && vx * vx + vz * vz > 1.0);
       m.lastApproachStatusT = f.timeSec;
     }
   } else {
@@ -1149,7 +1167,7 @@ void onPing(const char*, unsigned int, void*) {
     return;
   }
   diagf("cmd ping -> pong");
-  static const char kPong[] = "{\"appVersion\":\"0.1.0\",\"protocol\":1}";
+  static const char kPong[] = "{\"appVersion\":\"0.1.1\",\"protocol\":1}";
   sendToJs("la.pong", kPong, static_cast<unsigned int>(sizeof(kPong))); // sizeof includes NUL
 }
 
@@ -1202,7 +1220,7 @@ void onConfigSet(const char* buf, unsigned int size, void*) {
   }
   g->config = next;
   if (!next.diagnosticsEnabled) closeDiagLog();
-  if (toggle) resetFlight(*g, next.monitoringEnabled ? "enabled" : "disabled");
+  if (toggle) resetFlight(*g, next.monitoringEnabled ? "enabled" : "disabled", false);
   if (g->detector.setApproachAglFt(next.approachAglFt)) {
     g->lastApproachStatusT = -1.0;
     sendStatusLiteral("{\"state\":\"idle\"}");
@@ -1234,6 +1252,25 @@ void onHistoryGet(const char* buf, unsigned int size, void*) {
   diagf("cmd history.get offset=%d limit=%d -> total=%d items=%d", offset, limit, page.total,
         static_cast<int>(page.items.size()));
   sendToJs("la.history.page", historyPageToJson(page));
+}
+
+// A read-only resync is not a new landing. In particular it must not append
+// history, increment the provisional revision or restart a facility lookup.
+void onLandingCurrentGet(const char*, unsigned int, void*) {
+  if (!g) return;
+  const bool approaching = g->detector.state() == State::Approach;
+  const bool recording = g->hasActive || g->savePending;
+  const char* status = approaching ? g->approachJson :
+      (recording ? R"({"state":"touchdown"})" : R"({"state":"idle"})");
+  const char* record = approaching || g->currentLandingJson.empty() ? "null" : g->currentLandingJson.c_str();
+  std::string response = "{\"status\":";
+  response += status;
+  response += ",\"record\":";
+  response += record;
+  response += '}';
+  diagf("cmd landing.current.get state=%s recording=%d bytes=%zu", stateName(g->detector.state()),
+        recording ? 1 : 0, g->currentLandingJson.size());
+  sendToJs("la.landing.current", response);
 }
 
 void onLandingGet(const char* buf, unsigned int size, void*) {
@@ -1280,6 +1317,7 @@ void onHistoryDelete(const char* buf, unsigned int size, void*) {
     sendErrorCode(error == "record not found" ? "not_found" : "delete_failed");
     return;
   }
+  if (!g->hasActive && !g->savePending && g->activeMeta.id == id) clearCurrentLanding(*g);
   const HistoryStats& stats = g->store->stats();
   rapidjson::StringBuffer response;
   rapidjson::Writer<rapidjson::StringBuffer> w(response);
@@ -1302,6 +1340,7 @@ void onHistoryClear(const char*, unsigned int, void*) {
   }
   std::string err;
   if (g->store->clear(&err)) {
+    if (!g->hasActive && !g->savePending) clearCurrentLanding(*g);
     diagf("cmd history.clear -> ok");
     static const char kCleared[] = "{\"ok\":true}";
     sendToJs("la.history.cleared", kCleared, static_cast<unsigned int>(sizeof(kCleared)));
@@ -1567,6 +1606,7 @@ extern "C" MSFS_CALLBACK void module_init(void) {
       {"la.history.delete", onHistoryDelete},
       {"la.history.clear", onHistoryClear},
       {"la.export.csv", onExportCsv},
+      {"la.landing.current.get", onLandingCurrentGet},
   };
   for (const auto& c : commands) {
     const bool registered = fsCommBusRegister(c.name, c.cb);
@@ -1598,6 +1638,7 @@ extern "C" MSFS_CALLBACK void module_deinit(void) {
       {"la.history.delete", onHistoryDelete},
       {"la.history.clear", onHistoryClear},
       {"la.export.csv", onExportCsv},
+      {"la.landing.current.get", onLandingCurrentGet},
   };
   for (const auto& c : commands) {
     fsCommBusUnregister(c.name, c.cb);

@@ -4,7 +4,7 @@ LA-MSFS is an in-sim landing monitor for **Microsoft Flight Simulator 2024 on Wi
 
 ## Install from GitHub Releases
 
-1. Close MSFS 2024. On this repository's GitHub page, open **Releases** and select the **Latest** release. Under **Assets**, download **`LA-MSFS-vX.Y.Z.zip`** (for example, `LA-MSFS-v0.1.0.zip`), not either **Source code** archive. You do not need the SDK, Node.js or a build script to install the add-on.
+1. Close MSFS 2024. On this repository's GitHub page, open **Releases** and select the **Latest** release. Under **Assets**, download **`LA-MSFS-vX.Y.Z.zip`** (for example, `LA-MSFS-v0.1.1.zip`), not either **Source code** archive. You do not need the SDK, Node.js or a build script to install the add-on.
 2. Extract the ZIP. It contains a folder named `LA-MSFS`.
 3. Find your simulator's `Community2024` folder. The default locations are listed below. If you use a custom packages location, use the `Community2024` folder there instead.
 4. Copy the extracted **`LA-MSFS` folder** into `Community2024`. When updating, replace the old `LA-MSFS` folder rather than merging files. Keep only one copy across `Community` and `Community2024`.
@@ -30,7 +30,7 @@ To uninstall, close the simulator and remove `Community2024\LA-MSFS`. History an
 
 ## Using the panel
 
-- **Landing** shows live readings on approach and updates in place at touchdown. It does not load an old landing when the panel first opens. Landing never switches tabs or expands history automatically.
+- **Landing** shows live readings on approach and updates in place at touchdown. You can open the panel after landing: it restores this flight's provisional or final result even if the panel was closed at touchdown. Opening the panel never selects an entry from a previous flight, switches tabs or expands history automatically.
 - **History** keeps up to 500 landings, loaded 10 at a time. Select a row to expand its details. To delete one landing, expand it and confirm deletion in that row.
 - **Settings** controls monitoring, approach height, rating thresholds, language (English / 简体中文), units (aviation / metric) and diagnostics. You can export history as CSV or clear it. Previously exported files are independent copies.
 
@@ -106,7 +106,7 @@ From a source checkout, `./scripts/collect-logs.ps1` searches both sandbox names
 
 ### Tagged releases
 
-Pushing a tag such as `v0.1.0` triggers [the release workflow](.github/workflows/release.yml). The tag must match the package, UI and core versions. GitHub Actions tests the tagged source on Windows, downloads the pinned MSFS 2024 Core SDK from Microsoft, verifies its SHA-256 and extracts it into runner temporary storage. It compiles WASM, assembles and checks the ZIP, then publishes a GitHub Release with the installable ZIP. The SDK is not committed or distributed. No separate release token is required.
+Pushing a tag such as `v0.1.1` triggers [the release workflow](.github/workflows/release.yml). The tag must match the package, UI and core versions. GitHub Actions tests the tagged source on Windows, downloads the pinned MSFS 2024 Core SDK from Microsoft, verifies its SHA-256 and extracts it into runner temporary storage. It compiles WASM, assembles and checks the ZIP, then publishes a GitHub Release with the installable ZIP. The SDK is not committed or distributed. No separate release token is required.
 
 ### Performance and protocol
 
@@ -114,9 +114,11 @@ Pushing a tag such as `v0.1.0` triggers [the release workflow](.github/workflows
 - `LandingResult` holds up to 16 contacts. Runway facility lookups start only at first contact, reject stale responses and time out after 10 seconds. Finalized results waiting for runway data use a single pending slot.
 - The history index holds up to 500 summaries. Record bodies are read on demand. JSONL reads are limited to 16 MB and lines to 32 KB. The UI reacts to CommBus events without polling.
 
-WASM → UI: `la.status`, `la.landing.live`, `la.landing.final`, `la.landing.discard`, `la.history.page`, `la.landing.detail`, `la.history.deleted`, `la.history.cleared`, `la.export.done`, `la.error`, `la.config`, `la.pong`.
+On connection and panel restore, the UI requests `la.landing.current.get` and refreshes history. WASM replies on `la.landing.current` with `{status, record}`. The record is the current provisional or final landing, or `null` before touchdown. This in-memory snapshot does not replay a landing event or write history. It is cleared on a new armed flight, flight/aircraft reload, discard, deletion of the current result or module shutdown. Saved history is not used to initialize it.
 
-UI → WASM: `la.ping`, `la.history.get`, `la.landing.get`, `la.history.delete`, `la.history.clear`, `la.export.csv`, `la.config.get`, `la.config.set`, `la.diag`.
+WASM → UI: `la.status`, `la.landing.current`, `la.landing.live`, `la.landing.final`, `la.landing.discard`, `la.history.page`, `la.landing.detail`, `la.history.deleted`, `la.history.cleared`, `la.export.done`, `la.error`, `la.config`, `la.pong`.
+
+UI → WASM: `la.ping`, `la.history.get`, `la.landing.get`, `la.landing.current.get`, `la.history.delete`, `la.history.clear`, `la.export.csv`, `la.config.get`, `la.config.set`, `la.diag`.
 
 ## License
 
